@@ -162,9 +162,10 @@ def r2sort(clients, seed):
 
 
 def kurtsort(clients, seed):
-    """Order by |excess kurtosis|, ascending. Mixing along directed paths drives a
-    descendant towards Gaussianity, so this reads the kurtosis ladder; it is
-    scale-free, so raw and standardised data give the same order."""
+    """Order by |excess kurtosis|, largest first. Mixing along directed paths drives a
+    descendant towards Gaussianity, so ancestors come first: this reads the kurtosis
+    ladder in the causal direction. It is scale-free, so raw and standardised data
+    give the same order."""
     t0 = time.perf_counter()
     p, K = clients[0].shape[1], len(clients)
     # Each client sends sum(x^k) for k = 1..4; the server forms the pooled central moments.
@@ -172,7 +173,7 @@ def kurtsort(clients, seed):
     s = [sum((X ** k).sum(0) for X in clients) / n for k in range(1, 5)]
     m2 = s[1] - s[0] ** 2
     m4 = s[3] - 4 * s[2] * s[0] + 6 * s[1] * s[0] ** 2 - 3 * s[0] ** 4
-    order = np.argsort(np.abs(m4 / m2 ** 2 - 3), kind="stable")
+    order = np.argsort(-np.abs(m4 / m2 ** 2 - 3), kind="stable")
     return Result(order=order.tolist(), t_server=time.perf_counter() - t0,
                   floats=4 * p * K, rounds=1)
 

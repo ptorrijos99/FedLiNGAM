@@ -39,8 +39,13 @@ Every synthetic draw is fixed by its cell and seed, so each grid regenerates the
     python -m experiments.benchmark.run --exp P_main --jobs 8
     python -m experiments.benchmark.run --collect P_main
 
-The grids are `P_main`, `P_bnlearn`, `E_gauss`, `E_sample`, `E_sample2`, `E_violations`, `E_real` and `E_scale`; `--chunk i --chunks n` runs one slice of a grid, for SLURM arrays. The deployment experiments are standalone scripts:
+The grids are `P_main`, `P_bnlearn`, `E_gauss`, `E_sample`, `E_sample2`, `E_violations`, `E_real` and `E_scale`; `--chunk i --chunks n` runs one slice of a grid, for SLURM arrays. The efficiency of the two coefficients of one edge is a separate simulation:
 
+    python experiments/benchmark/efficiency.py             # spread of the cumulant and OLS coefficients
+
+The deployment experiments are standalone scripts:
+
+    python experiments/deployment/partitions.py            # vertical and hybrid partitions
     python experiments/deployment/unlearning.py            # exact unlearning
     python experiments/deployment/screened_unlearning.py   # screening test of FedRCD-X
     python experiments/deployment/dp_one_round.py          # Gaussian mechanism, one-round methods
