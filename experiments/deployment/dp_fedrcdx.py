@@ -8,7 +8,8 @@ exactly the axis on which multi-round protocols are expected to lose, so leaving
 it out would understate the cost of the paper's most accurate variant.
 
 Per round the sensitivity is the same as one single-round release (the client
-sends the same moment arrays, over the current active set), but the budget per
+clips its residuals again after each deflation and sends the same moment arrays,
+over the current active set), but the budget per
 round is rho_total / (p-1), so the noise scale grows by sqrt(p-1) relative to
 the one-shot variants.
 
@@ -77,7 +78,8 @@ def dp_fedrcdx_order(data, eps, rng):
         cov = np.array(agg["cov"], dtype=float)
         betas = cov[:, src] / max(float(cov[src, src]), 1e-12)
         rem = [j for j in range(m) if j != src]
-        X_local = [np.column_stack([X[:, j] - betas[j] * X[:, src] for j in rem])
+        # The residuals can leave [-C, C]: clip again so that the sensitivity holds in every round
+        X_local = [dp.clip(np.column_stack([X[:, j] - betas[j] * X[:, src] for j in rem]), C)
                    for X in X_local]
         active = [active[j] for j in rem]
 

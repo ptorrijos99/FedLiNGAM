@@ -36,6 +36,11 @@ def _subtract(a: dict, b: dict) -> dict:
     return {k: (a[k] - b[k]) for k in a}
 
 
+def _total(stats: list) -> dict:
+    """Sum of the raw moments of several clients."""
+    return {k: sum(s[k] for s in stats) for k in stats[0]}
+
+
 def run(p=20, n_per_client=2000, K=10, seeds=10, dist="mixed"):
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     rows = []
@@ -49,6 +54,7 @@ def run(p=20, n_per_client=2000, K=10, seeds=10, dist="mixed"):
 
         # ---- baseline: everyone participates ---------------------------------
         stats4 = [compute_local_raw_stats(s, order=4) for s in shards]
+        total = _total(stats4)
 
         for gran, keep in [
             ("one client", lambda i: i != 3),
@@ -61,7 +67,8 @@ def run(p=20, n_per_client=2000, K=10, seeds=10, dist="mixed"):
             for name, solver in [("FedRCD-NI", fedrcd_noniterative),
                                  ("FedRCD-Def", fedrcd)]:
                 t0 = time.perf_counter()
-                agg_unl = aggregate_and_compute_cumulants([stats4[i] for i in kept_idx])
+                gone = _total([stats4[i] for i in range(K) if i not in kept_idx])
+                agg_unl = aggregate_and_compute_cumulants([_subtract(total, gone)])
                 o_unl, B_unl = solver(agg_unl, adaptive=False, use_lasso=True,
                                       lmbda_type="fixed")
                 t_unl = time.perf_counter() - t0
@@ -83,9 +90,8 @@ def run(p=20, n_per_client=2000, K=10, seeds=10, dist="mixed"):
             n0 = shards[0].shape[0]
             n_forget = max(1, n0 // 100)
             forget_stats = compute_local_raw_stats(shards[0][:n_forget], order=4)
-            patched = _subtract(stats4[0], forget_stats)
             t0 = time.perf_counter()
-            agg_unl = aggregate_and_compute_cumulants([patched] + stats4[1:])
+            agg_unl = aggregate_and_compute_cumulants([_subtract(total, forget_stats)])
             o_unl, B_unl = fedrcd_noniterative(agg_unl, adaptive=False,
                                                use_lasso=True, lmbda_type="fixed")
             t_unl = time.perf_counter() - t0

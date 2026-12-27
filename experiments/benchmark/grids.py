@@ -77,7 +77,8 @@ def e_real():
         methods = ALL + INSTRUMENT if K == REF_K else CUMULANT
         out.append(_task("E_real", dict(kind="real", dataset="danube_raw", K=K), s, methods))
     for s in range(5):
-        out.append(_task("E_real", dict(kind="real", dataset="sachs_conditions", K=0), s, ALL + INSTRUMENT))
+        for ds in ("sachs_conditions", "sachs_conditions_original"):      # logarithms and as measured
+            out.append(_task("E_real", dict(kind="real", dataset=ds, K=0), s, ALL + INSTRUMENT))
     return out
 
 

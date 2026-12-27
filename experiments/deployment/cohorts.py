@@ -18,11 +18,10 @@ m = 1 is the protocol as published: exact unlearning, and the exact leak of
 reconstruction.py.  m = K is secure aggregation: no leak, no unlearning.  In between both
 degrade together, and this measures how fast.
 
-The clients here are deliberately NON-IID --- each draws its own per-variable
-noise scales --- because with identical clients a cohort average is a fine
-estimate of any member and the question does not arise.  Heterogeneity is what
-makes "whose statistics are these" a real question, and it is the realistic
-case: institutions differ.
+Two types of clients are compared. With scale 0 every client samples the same
+model, and a cohort average is a good estimate of the variances of any member.
+With scale 0.5 each client multiplies each of its variables by its own
+log-normal factor, which represents institutions whose measurements differ.
 
 Usage:  python experiments/deployment/cohorts.py [--seeds 15]
 """
@@ -46,10 +45,11 @@ from src.common.cumulants import (          # noqa: E402
 
 OUT = "experiments/deployment/results/cohorts.csv"
 COHORT_SIZES = [1, 2, 3, 5, 10]
+SCALES = [0.0, 0.5]         # sigma of the log-normal factor of each client and variable
 
 
-def noniid_clients(X, B_true, K, rng):
-    """Split the sample and give each client its own per-variable scales.
+def noniid_clients(X, B_true, K, rng, scale=0.5):
+    """Split the sample and give each client its own per-variable scales (none if scale = 0).
 
     A diagonal rescaling per client leaves the causal order untouched, so the
     federated model is unaffected; what it creates is a private profile for
@@ -60,7 +60,7 @@ def noniid_clients(X, B_true, K, rng):
     shards = np.array_split(idx, K)
     clients, scales = [], []
     for sh in shards:
-        s = rng.lognormal(mean=0.0, sigma=0.5, size=p)
+        s = rng.lognormal(mean=0.0, sigma=scale, size=p)
         clients.append(X[sh] * s)
         scales.append(s)
     return clients, scales
@@ -91,17 +91,22 @@ def relerr(est, truth):
     return float(np.median(np.abs(est - truth) / np.maximum(np.abs(truth), 1e-12)))
 
 
+def sd_error(est_mean, truth):
+    """Median error of the means, in standard deviations of each variable."""
+    return float(np.median(np.abs(est_mean - truth["mean"]) / np.sqrt(truth["var"])))
+
+
 def run(seeds=15, p=20, n=20_000, K=10, density=0.2, dist="mixed"):
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     rows = pd.read_csv(OUT).to_dict("records") if os.path.exists(OUT) else []
-    done = {(r["seed"], r["cohort_size"]) for r in rows}
+    done = {(r["scale"], r["seed"], r["cohort_size"]) for r in rows}
 
-    for seed in range(seeds):
+    for scale, seed in [(c, s) for c in SCALES for s in range(seeds)]:
         gen = PGMSyntheticDataGenerator(seed=seed)
         X, B_true, _ = gen.generate(n_samples=n, p=p, graph_density=density,
                                     dist_type=dist)
         rng = np.random.default_rng(20_000 + seed)
-        clients, _ = noniid_clients(X, B_true, K, rng)
+        clients, _ = noniid_clients(X, B_true, K, rng, scale)
 
         victim = 0
         truth = moments_of(clients[victim])
@@ -112,7 +117,7 @@ def run(seeds=15, p=20, n=20_000, K=10, density=0.2, dist="mixed"):
         anc_ref = ancestral_accuracy(B_true, order_ref)
 
         for m in COHORT_SIZES:
-            if (seed, m) in done:
+            if (scale, seed, m) in done:
                 continue
             cohort = list(range(0, min(m, K)))       # the victim's cohort
             est = cohort_estimate(clients, cohort)
@@ -129,16 +134,16 @@ def run(seeds=15, p=20, n=20_000, K=10, density=0.2, dist="mixed"):
                                           - np.asarray(agg_flat["cov"]))))
 
             rows.append(dict(
-                seed=seed, cohort_size=m,
+                scale=scale, seed=seed, cohort_size=m,
                 clients_needed_to_unlearn=len(cohort) - 1,
-                mean_relerr=relerr(est["mean"], truth["mean"]),
+                mean_sderr=sd_error(est["mean"], truth),
                 var_relerr=relerr(est["var"], truth["var"]),
                 skew_relerr=relerr(est["skew"], truth["skew"]),
                 kurt_relerr=relerr(est["kurt"], truth["kurt"]),
                 AncAcc=anc_ref, cov_gap=cov_gap))
-            done.add((seed, m))
+            done.add((scale, seed, m))
         pd.DataFrame(rows).to_csv(OUT, index=False)
-        print(f"  seed {seed} done", flush=True)
+        print(f"  scale {scale} seed {seed} done", flush=True)
 
     report(pd.DataFrame(rows))
 
@@ -146,16 +151,16 @@ def run(seeds=15, p=20, n=20_000, K=10, density=0.2, dist="mixed"):
 def report(df):
     print("\n=== What the subtraction attack recovers about one client, "
           "by cohort size ===")
-    print("(median relative error of the victim's per-variable summaries; "
-          "0 = exact recovery)")
-    cols = ["mean_relerr", "var_relerr", "skew_relerr", "kurt_relerr",
+    print("(median error of the victim's per-variable summaries, the mean in SD units "
+          "and the rest relative; 0 = exact recovery)")
+    cols = ["mean_sderr", "var_relerr", "skew_relerr", "kurt_relerr",
             "clients_needed_to_unlearn"]
-    print(df.groupby("cohort_size")[cols].mean().round(4).to_string())
+    print(df.groupby(["scale", "cohort_size"])[cols].mean().round(4).to_string())
     print("\nlargest covariance difference between cohort-wise and flat "
           "aggregation (must be 0: the model is unchanged):")
-    print(df.groupby("cohort_size")["cov_gap"].max().to_string())
+    print(df.groupby(["scale", "cohort_size"])["cov_gap"].max().to_string())
     print("\nAncAcc (identical by construction, reported as a check):")
-    print(df.groupby("cohort_size")["AncAcc"].mean().round(4).to_string())
+    print(df.groupby(["scale", "cohort_size"])["AncAcc"].mean().round(4).to_string())
 
 
 if __name__ == "__main__":

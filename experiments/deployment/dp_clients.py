@@ -33,7 +33,7 @@ from experiments.deployment.common import (   # noqa: E402
     ancestral_accuracy, _split_data, PGMSyntheticDataGenerator,
 )
 from experiments.deployment.cohorts import (   # noqa: E402
-    noniid_clients, moments_of, relerr,
+    noniid_clients, moments_of, relerr, sd_error,
 )
 from src.common.cumulants import (          # noqa: E402
     compute_local_raw_stats, aggregate_and_compute_cumulants,
@@ -88,6 +88,7 @@ def fedrcdx(data, eps, rng):
     rho_total = dp.rho_from_eps_delta(eps, DELTA)
     rho_round = rho_total / (p - 1) if np.isfinite(rho_total) else float("inf")
     Xs, _, _ = _scaled(data, eps)
+    C = CLIP if np.isfinite(eps) else np.inf
     active, order = list(range(p)), []
     for _ in range(p - 1):
         m = len(active)
@@ -101,7 +102,8 @@ def fedrcdx(data, eps, rng):
         cov = np.array(agg["cov"], dtype=float)
         betas = cov[:, src] / max(float(cov[src, src]), 1e-12)
         rem = [j for j in range(m) if j != src]
-        Xs = [np.column_stack([X[:, j] - betas[j] * X[:, src] for j in rem]) for X in Xs]
+        # The residuals can leave [-C, C]: clip again so that the sensitivity holds in every round
+        Xs = [dp.clip(np.column_stack([X[:, j] - betas[j] * X[:, src] for j in rem]), C) for X in Xs]
         active = [active[j] for j in rem]
     order.append(active[0])
     return order
@@ -122,18 +124,21 @@ def moments_from_sums(s, mu, sd):
                 skew=c3 / v ** 1.5, kurt=c4 / v ** 2 - 3)
 
 
-def attack(seed, eps, p=20, n=20_000, K=10, density=0.2, dist="mixed"):
-    """The heterogeneous clients of cohorts.py; the victim releases once under its own noise."""
+def attack(seed, eps, p=20, n=20_000, K=10, density=0.2, dist="mixed", scale=0.0):
+    """The clients of cohorts.py; the victim releases once under its own noise."""
     X, B_true, _ = PGMSyntheticDataGenerator(seed=seed).generate(
         n_samples=n, p=p, graph_density=density, dist_type=dist)
     rng = np.random.default_rng(20_000 + seed)
-    clients, _ = noniid_clients(X, B_true, K, rng)
+    clients, _ = noniid_clients(X, B_true, K, rng, scale)
     truth = moments_of(clients[0])
     Xs, mu, sd = _scaled(clients, eps)
     sigma = dp.gaussian_sigma(dp.moment_sensitivity(p, CLIP, order=4),
                               dp.rho_from_eps_delta(eps, DELTA))
     est = moments_from_sums(_noisy_release(Xs[0], 4, sigma, np.random.default_rng(70_000 + seed)), mu, sd)
-    return {f"{k}_relerr": relerr(est[k], truth[k]) for k in truth}
+    out = {f"{k}_relerr": relerr(est[k], truth[k]) for k in truth if k != "mean"}
+    # The generator centres the noise, so the true means are close to zero: their error is given in SD units
+    out["mean_sderr"] = sd_error(est["mean"], truth)
+    return out
 
 
 def run(seeds=10, p=20, n_per_client=2000, K=10, dist="mixed", density=0.2):
@@ -169,8 +174,8 @@ def run(seeds=10, p=20, n_per_client=2000, K=10, dist="mixed", density=0.2):
 def report(df):
     print("\n=== AncAcc with noise added by each client (delta=%g, clip C=%g) ===" % (DELTA, CLIP))
     print(df[df.method != "Attack"].pivot_table(index="method", columns="eps", values="AncAcc").round(3).to_string())
-    print("\n=== Median relative error of the departing client's summaries ===")
-    cols = ["mean_relerr", "var_relerr", "skew_relerr", "kurt_relerr"]
+    print("\n=== Median error of the departing client's summaries (mean in SD units, rest relative) ===")
+    cols = ["mean_sderr", "var_relerr", "skew_relerr", "kurt_relerr"]
     print(df[df.method == "Attack"].groupby("eps")[cols].mean().round(3).to_string())
 
 

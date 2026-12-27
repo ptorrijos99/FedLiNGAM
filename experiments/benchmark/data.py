@@ -311,12 +311,15 @@ SACHS_NAMES = {"praf": "Raf", "pmek": "Mek", "plcg": "Plcg", "PIP2": "PIP2", "PI
 DANUBE_THINNING = 7
 
 
-def _sachs(data_dir):
-    path =os.path.join(data_dir, "sachs_data_cdt_7466_11.csv")
+def _sachs(data_dir, log=True):
+    """The nine conditions, in logarithms (usual for flow cytometry) or as measured."""
+    path = os.path.join(data_dir, "sachs_data_cdt_7466_11.csv")
     frame = pd.read_csv(path)
     if len(frame) != sum(SACHS_CONDITIONS):
         raise ValueError(f"expected {sum(SACHS_CONDITIONS)} rows, found {len(frame)}")
-    values = np.log(frame.values.astype(float) + 1e-8)
+    values = frame.values.astype(float)
+    if log:
+        values = np.log(values + 1e-8)
     bounds = np.cumsum((0, *SACHS_CONDITIONS))
     clients = [values[a:b] for a, b in zip(bounds[:-1], bounds[1:])]
 
@@ -362,8 +365,8 @@ def real_dataset(name, K, seed):
     Returns (clients, B_true, true_order, info).
     """
     data_dir = os.path.join(ROOT, "data")
-    if name == "sachs_conditions":
-        clients, B = _sachs(data_dir)
+    if name in ("sachs_conditions", "sachs_conditions_original"):
+        clients, B = _sachs(data_dir, log=name == "sachs_conditions")
         split = "natural"
     elif name == "danube_raw":
         rows, B = _danube(data_dir)
