@@ -14,7 +14,7 @@ additively and converts cleanly to (eps, delta):
     conversion                                         ->  eps = rho + 2 sqrt(rho ln(1/delta))
 
 With |x_i| <= C, a fourth-order raw moment sum has per-record sensitivity C^4, so
-the L2 sensitivity of the release is ~ sqrt(3) p C^4: it grows as the fourth power
+the L2 sensitivity of the release is ~ sqrt(3/2) p C^4: it grows as the fourth power
 of the clipping bound. `experiments/deployment/dp_one_round.py` measures what that costs.
 """
 
@@ -23,19 +23,18 @@ from typing import Dict
 
 import numpy as np
 
-# Blocks of `compute_local_raw_stats`, with the exponent of C that bounds a
-# single record's contribution to one entry, and the entry count as a function
-# of p.
+# Distinct sums of `compute_local_raw_stats`, with the exponent of C that bounds a single
+# record's contribution to one of them and how many there are. The transposed copies
+# (sum_x2y1, sum_x3y1, half of the symmetric blocks) repeat the same numbers: they are
+# released once and rebuilt by the server, so they add nothing to the sensitivity.
 _MOMENT_BLOCKS = {
-    "sum_x":    (1, "p"),
-    "sum_xx":   (2, "p2"),
-    "sum_x3":   (3, "p"),
-    "sum_x1y2": (3, "p2"),
-    "sum_x2y1": (3, "p2"),
-    "sum_x4":   (4, "p"),
-    "sum_x1y3": (4, "p2"),
-    "sum_x3y1": (4, "p2"),
-    "sum_x2y2": (4, "p2"),
+    "sum_x":    (1, lambda p: p),
+    "sum_xx":   (2, lambda p: p * (p + 1) // 2),
+    "sum_x3":   (3, lambda p: p),
+    "sum_x1y2": (3, lambda p: p * (p - 1)),
+    "sum_x4":   (4, lambda p: p),
+    "sum_x1y3": (4, lambda p: p * (p - 1)),
+    "sum_x2y2": (4, lambda p: p * (p - 1) // 2),
 }
 
 
@@ -68,41 +67,37 @@ def clip(X: np.ndarray, C: float) -> np.ndarray:
 def moment_sensitivity(p: int, C: float, order: int = 4) -> float:
     """L2 sensitivity of one record's contribution to the raw-moment release."""
     total = 0.0
-    for name, (power, shape) in _MOMENT_BLOCKS.items():
-        if order < 4 and name in ("sum_x4", "sum_x1y3", "sum_x3y1", "sum_x2y2"):
-            continue
-        count = p if shape == "p" else p * p
-        total += count * (C ** (2 * power))
+    for power, count in _MOMENT_BLOCKS.values():
+        if power <= order:
+            total += count(p) * C ** (2 * power)
     return math.sqrt(total)
 
 
 def privatise_moment_stats(agg: Dict, sigma: float, rng) -> Dict:
-    """Add Gaussian noise to an aggregated raw-moment dict, in place of the sum.
+    """Add Gaussian noise to an aggregated raw-moment dict, one draw per distinct sum.
 
     `n` is left exact: the number of participating records is public in this
     setting (the server knows who joined), so it carries no per-record secret.
     """
     if sigma <= 0:
         return dict(agg)
-    out = {}
-    for k, v in agg.items():
-        if k == "n":
-            out[k] = v
-        elif isinstance(v, np.ndarray):
-            out[k] = v + rng.normal(0.0, sigma, size=v.shape)
-        else:
-            out[k] = v
-    return out
+    p = len(agg["sum_x"])
+    off = 1.0 - np.eye(p)
 
+    def symmetric(diagonal):
+        E = np.triu(rng.normal(0.0, sigma, size=(p, p)), 0 if diagonal else 1)
+        return E + np.triu(E, 1).T
 
-def symmetrise(agg: Dict) -> Dict:
-    """Restore the symmetry that independent noise destroys.
-
-    sum_xx and sum_x2y2 are symmetric by construction; averaging the noisy
-    matrix with its transpose halves the variance on those blocks for free.
-    """
+    noise = {"sum_x": lambda: rng.normal(0.0, sigma, size=p), "sum_xx": lambda: symmetric(True),
+             "sum_x3": lambda: rng.normal(0.0, sigma, size=p),
+             "sum_x1y2": lambda: rng.normal(0.0, sigma, size=(p, p)) * off,
+             "sum_x4": lambda: rng.normal(0.0, sigma, size=p),
+             "sum_x1y3": lambda: rng.normal(0.0, sigma, size=(p, p)) * off, "sum_x2y2": lambda: symmetric(False)}
     out = dict(agg)
-    for k in ("sum_xx", "sum_x2y2"):
-        if k in out and isinstance(out[k], np.ndarray) and out[k].ndim == 2:
-            out[k] = 0.5 * (out[k] + out[k].T)
+    for k, draw in noise.items():
+        if k in agg:
+            out[k] = agg[k] + draw()
+    out["sum_x2y1"] = out["sum_x1y2"].T
+    if "sum_x1y3" in out:
+        out["sum_x3y1"] = out["sum_x1y3"].T
     return out

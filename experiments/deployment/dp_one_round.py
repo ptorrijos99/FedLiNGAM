@@ -49,7 +49,7 @@ def dp_cumulant_order(data, eps, rng, solver, order=4):
     sigma = dp.gaussian_sigma(sens, rho)
 
     agg_raw = _aggregate_clipped(data, order, clip_bound(eps))
-    noisy = dp.symmetrise(dp.privatise_moment_stats(agg_raw, sigma, rng))
+    noisy = dp.privatise_moment_stats(agg_raw, sigma, rng)
     agg = aggregate_and_compute_cumulants([noisy])
     if order < 4:
         legacy = {k: agg[k] for k in ("c3", "c12", "c21", "n")}

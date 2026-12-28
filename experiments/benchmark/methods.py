@@ -67,9 +67,8 @@ def reconstructions(order, cov, n):
 
 def _payload(p, K, order):
     """Floats one round of a cumulant protocol puts on the wire."""
-    per_client = p + p * p + 3 * p * p
-    if order >= 4:
-        per_client += 4 * p * p
+    # Each distinct sum is sent once: x^a x^b and its transpose are the same number
+    per_client = 3 * p * p + p if order >= 4 else 3 * (p * p + p) // 2
     return per_client * K
 
 
@@ -122,6 +121,25 @@ def _central(make):
         return Result(order=list(map(int, model.causal_order_)),
                       B_native=np.asarray(model.adjacency_matrix_, dtype=float),
                       t_server=time.perf_counter() - t0, rounds=0)
+    return run
+
+
+def _permuted(fn):
+    """Run `fn` on randomly permuted columns and map its order back.
+
+    ICA-LiNGAM sets its smallest coefficients to zero until the matrix is acyclic, and then takes
+    the first column left without parents. The generators list the variables in causal order, so
+    without the permutation those ties are resolved in favour of the truth.
+    """
+    def run(clients, seed):
+        p = clients[0].shape[1]
+        perm = np.random.default_rng(seed).permutation(p)
+        res = fn([X[:, perm] for X in clients], seed)
+        res.order = [int(perm[i]) for i in res.order]
+        if res.B_native is not None:
+            inv = np.argsort(perm)
+            res.B_native = res.B_native[np.ix_(inv, inv)]
+        return res
     return run
 
 
@@ -292,7 +310,7 @@ REGISTRY = {
     "HC": (_central(_hc("hc")), "central"),
     "HC-LiNGAM": (_central(_hc("hc-lingam")), "central"),
     "DirectLiNGAM": (_central(_lingam("direct")), "central"),
-    "ICA-LiNGAM": (_central(_lingam("ica")), "central"),
+    "ICA-LiNGAM": (_permuted(_central(_lingam("ica"))), "central"),
     # reference orders
     "VarSort": (varsort, "null"),
     "R2Sort": (r2sort, "null"),

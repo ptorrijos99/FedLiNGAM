@@ -66,7 +66,7 @@ def dp_fedrcdx_order(data, eps, rng):
         raw = [compute_local_raw_stats(X, order=4) for X in X_local]
         summed = {k: (sum(r[k] for r in raw) if k != "n"
                       else sum(r["n"] for r in raw)) for k in raw[0]}
-        noisy = dp.symmetrise(dp.privatise_moment_stats(summed, sigma, rng))
+        noisy = dp.privatise_moment_stats(summed, sigma, rng)
         agg = aggregate_and_compute_cumulants([noisy])
 
         tau = compute_tau_matrix_4th_stats(
